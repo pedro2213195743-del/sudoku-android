@@ -707,6 +707,7 @@ public class MainActivity extends Activity implements SudokuView.Listener {
         tag.setTextSize(14);
         tag.setTextColor(0xCCFFFFFF);
         tag.setTypeface(medium);
+        tag.setGravity(Gravity.CENTER);
         menuList.addView(tag);
         animated.add(tag);
 
@@ -780,23 +781,6 @@ public class MainActivity extends Activity implements SudokuView.Listener {
             menuList.addView(row, lp);
             animated.add(row);
         }
-
-        // Reglas
-        TextView rules = new TextView(this);
-        rules.setText("💡 Cada pista suma +" + HINT_PENALTY + " s a tu tiempo\n❌ Con " + MAX_MISTAKES
-                + " errores la partida termina");
-        rules.setTextSize(13);
-        rules.setLineSpacing(dp(4), 1f);
-        rules.setTextColor(Color.WHITE);
-        rules.setTypeface(medium);
-        rules.setGravity(Gravity.CENTER);
-        rules.setPadding(dp(16), dp(12), dp(16), dp(12));
-        rules.setBackground(WinDialog.rounded(0x26FFFFFF, dp(16)));
-        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        rlp.topMargin = dp(22);
-        menuList.addView(rules, rlp);
-        animated.add(rules);
 
         // Entrada escalonada
         logo.setScaleX(0.3f);
