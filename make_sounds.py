@@ -400,6 +400,21 @@ def music():
     print(f"  {'music':9s} {n_total / SR:5.2f}s  {os.path.getsize(path) / 1024:6.1f} KB (bucle)")
 
 
+def sfx_gameover():
+    events = []
+    # Frase descendente en Do menor (Sol - Mib - Do - Sol grave), cada vez más lenta.
+    phrase = [(0.00, 67, 1.0), (0.20, 63, 0.9), (0.42, 60, 0.85), (0.70, 55, 0.95)]
+    for start, n, vel in phrase:
+        m = epiano(midi(n), 2.0, vel) + 0.5 * marimba(midi(n - 12), 2.0, vel)
+        events.append((start, pan(m, 0.3 - start * 0.5)))
+    # Golpe grave y pad oscuro de Do menor
+    ph, t = sweep_phase(110, 42, 0.9)
+    events.append((0.70, 0.8 * np.sin(ph) * exp_env(t, 0.35, 0.004)))
+    for n in [36, 43, 48, 51, 55]:
+        events.append((0.72, 0.16 * pad_note(midi(n), 2.6, attack=0.15, tau=1.0)))
+    save("gameover", reverb(mix(events), 0.38, 2.0), 0.85)
+
+
 if __name__ == "__main__":
     print("Generando audio en", OUT)
     sfx_tap()
@@ -414,3 +429,4 @@ if __name__ == "__main__":
     sfx_win()
     sfx_newgame()
     music()
+    sfx_gameover()

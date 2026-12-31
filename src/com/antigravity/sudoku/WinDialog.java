@@ -154,6 +154,17 @@ public final class WinDialog {
         mlp.topMargin = px(d, 14);
         body.addView(msg, mlp);
 
+        if (hints > 0) {
+            TextView pen = text(a, "⏱ El tiempo incluye +" + (hints * MainActivity.HINT_PENALTY)
+                    + " s de penalización por " + hints + (hints == 1 ? " pista" : " pistas"), 13, 0xFFE65100, medium);
+            pen.setGravity(Gravity.CENTER);
+            pen.setPadding(px(d, 12), px(d, 7), px(d, 12), px(d, 7));
+            pen.setBackground(rounded(0xFFFFF3E0, 12 * d));
+            LinearLayout.LayoutParams plp = matchWrap();
+            plp.topMargin = px(d, 10);
+            body.addView(pen, plp);
+        }
+
         TextView btnNew = text(a, "▶  Nuevo juego", 17, Color.WHITE, black);
         btnNew.setGravity(Gravity.CENTER);
         btnNew.setPadding(0, px(d, 15), 0, px(d, 15));
@@ -312,6 +323,229 @@ public final class WinDialog {
         tvHint.setText("0");
         count.start();
         loops.add(count);
+
+        dialog.show();
+        return dialog;
+    }
+
+    // ---------------------------------------------------------------- fin de partida
+
+    public interface LoseCallback {
+        void onRetry();
+
+        void onShowSolution();
+
+        void onMenu();
+    }
+
+    public static Dialog showGameOver(final Activity a, final SoundManager sm, String difficulty, long elapsed,
+                                      int progress, int hints, final LoseCallback cb) {
+        final float d = a.getResources().getDisplayMetrics().density;
+        final List<ValueAnimator> loops = new ArrayList<>();
+        Typeface black = Typeface.create("sans-serif-black", Typeface.NORMAL);
+        Typeface medium = Typeface.create("sans-serif-medium", Typeface.NORMAL);
+
+        final Dialog dialog = new Dialog(a);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setCancelable(false);
+
+        FrameLayout wrapper = new FrameLayout(a);
+        wrapper.setPadding(px(d, 22), px(d, 24), px(d, 22), px(d, 24));
+        final LinearLayout card = new LinearLayout(a);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(rounded(Color.WHITE, 30 * d));
+        card.setClipToOutline(true);
+        card.setElevation(16 * d);
+        wrapper.addView(card, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+
+        // Cabecera
+        LinearLayout header = new LinearLayout(a);
+        header.setOrientation(LinearLayout.VERTICAL);
+        header.setGravity(Gravity.CENTER_HORIZONTAL);
+        header.setPadding(px(d, 20), px(d, 26), px(d, 20), px(d, 22));
+        header.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{0xFFE53935, 0xFFB71C1C, 0xFF6A1B9A}));
+        card.addView(header, matchWrap());
+
+        final TextView heart = text(a, "💔", 60, Color.WHITE, Typeface.DEFAULT);
+        header.addView(heart, wrap());
+        TextView title = text(a, "Juego terminado", 25, Color.WHITE, black);
+        LinearLayout.LayoutParams tlp = wrap();
+        tlp.topMargin = px(d, 4);
+        header.addView(title, tlp);
+        TextView sub = text(a, "Has llegado a " + MainActivity.MAX_MISTAKES + " errores", 15, 0xDDFFFFFF, medium);
+        header.addView(sub, wrap());
+
+        LinearLayout lives = new LinearLayout(a);
+        lives.setOrientation(LinearLayout.HORIZONTAL);
+        lives.setGravity(Gravity.CENTER);
+        final TextView[] crosses = new TextView[MainActivity.MAX_MISTAKES];
+        for (int i = 0; i < crosses.length; i++) {
+            TextView x = text(a, "✕", 22, Color.WHITE, Typeface.DEFAULT_BOLD);
+            x.setGravity(Gravity.CENTER);
+            GradientDrawable circle = new GradientDrawable();
+            circle.setShape(GradientDrawable.OVAL);
+            circle.setColor(0x33FFFFFF);
+            x.setBackground(circle);
+            x.setScaleX(0f);
+            x.setScaleY(0f);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(px(d, 36), px(d, 36));
+            lp.setMargins(px(d, 4), 0, px(d, 4), 0);
+            lives.addView(x, lp);
+            crosses[i] = x;
+        }
+        LinearLayout.LayoutParams llp = wrap();
+        llp.topMargin = px(d, 12);
+        header.addView(lives, llp);
+
+        TextView chip = text(a, "NIVEL " + difficulty.toUpperCase(Locale.ROOT), 12, Color.WHITE, medium);
+        chip.setLetterSpacing(0.15f);
+        chip.setPadding(px(d, 14), px(d, 5), px(d, 14), px(d, 5));
+        chip.setBackground(rounded(0x33FFFFFF, 50 * d));
+        LinearLayout.LayoutParams clp = wrap();
+        clp.topMargin = px(d, 12);
+        header.addView(chip, clp);
+
+        // Cuerpo
+        LinearLayout body = new LinearLayout(a);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(px(d, 18), px(d, 18), px(d, 18), px(d, 18));
+        card.addView(body, matchWrap());
+
+        LinearLayout tiles = new LinearLayout(a);
+        tiles.setOrientation(LinearLayout.HORIZONTAL);
+        TextView tvTime = addTile(a, tiles, d, "⏱", "Tiempo", black, medium);
+        TextView tvProg = addTile(a, tiles, d, "📊", "Progreso", black, medium);
+        TextView tvHint = addTile(a, tiles, d, "💡", "Pistas", black, medium);
+        tvTime.setText(MainActivity.formatTime(elapsed));
+        tvProg.setText(progress + "%");
+        tvHint.setText(String.valueOf(hints));
+        body.addView(tiles, matchWrap());
+
+        TextView msg = text(a, progress >= 80 ? "¡Estuviste muy cerca! Inténtalo otra vez."
+                : "¡No te rindas! Cada partida te hace mejor.", 14, 0xFF5C6BC0, medium);
+        msg.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams mlp = matchWrap();
+        mlp.topMargin = px(d, 14);
+        body.addView(msg, mlp);
+
+        TextView btnRetry = text(a, "↻  Reintentar este sudoku", 17, Color.WHITE, black);
+        btnRetry.setGravity(Gravity.CENTER);
+        btnRetry.setPadding(0, px(d, 15), 0, px(d, 15));
+        GradientDrawable rg = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{0xFF3D5AFE, 0xFF7C4DFF});
+        rg.setCornerRadius(50 * d);
+        btnRetry.setBackground(MainActivity.ripple(rg, 50 * d));
+        btnRetry.setElevation(4 * d);
+        LinearLayout.LayoutParams rlp = matchWrap();
+        rlp.topMargin = px(d, 18);
+        body.addView(btnRetry, rlp);
+
+        LinearLayout row = new LinearLayout(a);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        TextView btnSol = text(a, "👁  Ver solución", 15, 0xFF3D5AFE, black);
+        btnSol.setGravity(Gravity.CENTER);
+        btnSol.setPadding(0, px(d, 12), 0, px(d, 12));
+        GradientDrawable sg = rounded(Color.WHITE, 50 * d);
+        sg.setStroke(px(d, 2), 0xFF3D5AFE);
+        btnSol.setBackground(MainActivity.ripple(sg, 50 * d));
+        TextView btnMenu = text(a, "☰  Menú", 15, 0xFF5C6BC0, black);
+        btnMenu.setGravity(Gravity.CENTER);
+        btnMenu.setPadding(0, px(d, 12), 0, px(d, 12));
+        btnMenu.setBackground(MainActivity.ripple(rounded(0xFFEEF0FA, 50 * d), 50 * d));
+        LinearLayout.LayoutParams l1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        l1.rightMargin = px(d, 6);
+        LinearLayout.LayoutParams l2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        l2.leftMargin = px(d, 6);
+        row.addView(btnSol, l1);
+        row.addView(btnMenu, l2);
+        LinearLayout.LayoutParams rowLp = matchWrap();
+        rowLp.topMargin = px(d, 10);
+        body.addView(row, rowLp);
+
+        MainActivity.addPressEffect(btnRetry);
+        MainActivity.addPressEffect(btnSol);
+        MainActivity.addPressEffect(btnMenu);
+        btnRetry.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dialog.dismiss();
+                cb.onRetry();
+            }
+        });
+        btnSol.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                sm.play(SoundManager.BUTTON);
+                dialog.dismiss();
+                cb.onShowSolution();
+            }
+        });
+        btnMenu.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                sm.play(SoundManager.BUTTON);
+                dialog.dismiss();
+                cb.onMenu();
+            }
+        });
+
+        dialog.setContentView(wrapper);
+        Window w = dialog.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            w.setDimAmount(0.6f);
+        }
+        dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(DialogInterface di) {
+                for (ValueAnimator va : loops) va.cancel();
+            }
+        });
+
+        // Animaciones: caída de la tarjeta, corazón que late y cruces que aparecen una a una
+        card.setAlpha(0f);
+        card.setTranslationY(-60 * d);
+        card.animate().alpha(1f).translationY(0f).setDuration(520)
+                .setInterpolator(new OvershootInterpolator(1.1f)).start();
+
+        heart.setScaleX(0f);
+        heart.setScaleY(0f);
+        heart.animate().scaleX(1f).scaleY(1f).setStartDelay(200).setDuration(500)
+                .setInterpolator(new OvershootInterpolator(3f))
+                .withEndAction(new Runnable() {
+                    @Override
+                    public void run() {
+                        ObjectAnimator sx = ObjectAnimator.ofFloat(heart, "scaleX", 1f, 0.9f);
+                        ObjectAnimator sy = ObjectAnimator.ofFloat(heart, "scaleY", 1f, 0.9f);
+                        for (ObjectAnimator o : new ObjectAnimator[]{sx, sy}) {
+                            o.setDuration(900);
+                            o.setRepeatCount(ValueAnimator.INFINITE);
+                            o.setRepeatMode(ValueAnimator.REVERSE);
+                            o.setInterpolator(new AccelerateDecelerateInterpolator());
+                            o.start();
+                            loops.add(o);
+                        }
+                    }
+                }).start();
+
+        for (int i = 0; i < crosses.length; i++) {
+            final TextView x = crosses[i];
+            x.animate().scaleX(1f).scaleY(1f).setStartDelay(450 + i * 120L).setDuration(300)
+                    .setInterpolator(new OvershootInterpolator(4f))
+                    .withStartAction(new Runnable() {
+                        @Override
+                        public void run() {
+                            GradientDrawable c = new GradientDrawable();
+                            c.setShape(GradientDrawable.OVAL);
+                            c.setColor(0xFFFF5252);
+                            x.setBackground(c);
+                            sm.play(SoundManager.TAP, 0.6f);
+                        }
+                    }).start();
+        }
 
         dialog.show();
         return dialog;

@@ -67,6 +67,8 @@ public class SudokuView extends View {
     private static final int COLOR_NOTE = 0xFF757575;
     public static final int GLOW_LINE = 0xFF536DFE;
     public static final int GLOW_WIN = 0xFFFFC107;
+    public static final int GLOW_LOSE = 0xFFE53935;
+    public static final int GLOW_REVEAL = 0xFFFF9100;
     private static final int COLOR_HINT = 0xFFFFB300;
 
     public SudokuView(Context context) {
@@ -122,6 +124,18 @@ public class SudokuView extends View {
                 glowStart[c] = start;
                 glowColor[c] = color;
             }
+        }
+        invalidate();
+    }
+
+    /** Onda roja desde la celda del último error (fin de partida). */
+    public void animateLose(int origin) {
+        long t = now();
+        int or = Math.max(0, origin) / 9, oc = Math.max(0, origin) % 9;
+        for (int i = 0; i < 81; i++) {
+            double dist = Math.hypot(i / 9 - or, i % 9 - oc);
+            glowStart[i] = t + 250 + (long) (dist * 70);
+            glowColor[i] = GLOW_LOSE;
         }
         invalidate();
     }

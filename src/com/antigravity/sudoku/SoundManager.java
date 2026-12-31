@@ -14,14 +14,14 @@ import android.os.Vibrator;
 public class SoundManager {
 
     public static final int TAP = 0, BUTTON = 1, NOTE = 2, PLACE = 3, ERROR = 4, ERASE = 5,
-            UNDO = 6, HINT = 7, COMPLETE = 8, WIN = 9, NEWGAME = 10;
+            UNDO = 6, HINT = 7, COMPLETE = 8, WIN = 9, NEWGAME = 10, GAMEOVER = 11;
 
     private static final int[] RES = {
             R.raw.tap, R.raw.button, R.raw.note, R.raw.place, R.raw.error, R.raw.erase,
-            R.raw.undo, R.raw.hint, R.raw.complete, R.raw.win, R.raw.newgame
+            R.raw.undo, R.raw.hint, R.raw.complete, R.raw.win, R.raw.newgame, R.raw.gameover
     };
     private static final float[] VOLUME = {
-            0.55f, 0.6f, 0.7f, 0.85f, 0.8f, 0.7f, 0.7f, 0.85f, 0.9f, 1f, 0.85f
+            0.55f, 0.6f, 0.7f, 0.85f, 0.8f, 0.7f, 0.7f, 0.85f, 0.9f, 1f, 0.85f, 1f
     };
     /** Escala pentatónica (en semitonos) para que cada número suene con su propia nota. */
     private static final int[] PENTATONIC = {-5, -3, 0, 2, 4, 7, 9, 12, 14};

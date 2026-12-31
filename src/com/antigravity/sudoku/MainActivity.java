@@ -2,6 +2,7 @@ package com.antigravity.sudoku;
 
 import android.animation.ArgbEvaluator;
 import android.animation.ObjectAnimator;
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.ClipData;
@@ -28,10 +29,13 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
+import android.view.animation.AccelerateDecelerateInterpolator;
 import android.view.animation.OvershootInterpolator;
 import android.widget.CompoundButton;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -45,17 +49,29 @@ import java.util.Random;
 
 public class MainActivity extends Activity implements SudokuView.Listener {
 
-    static final String[] DIFF_NAMES = {"Fácil", "Medio", "Difícil", "Experto"};
+    static final String[] DIFF_NAMES = {"Fácil", "Intermedio", "Difícil", "Experto"};
     private static final String[] DIFF_DESC = {"Ideal para empezar", "Un reto equilibrado",
             "Para jugadores con experiencia", "Solo para maestros"};
     private static final int[] DIFF_COLORS = {0xFF00C853, 0xFF2979FF, 0xFFFF9100, 0xFFD50000};
     private static final int[] DIFF_CLUES = {42, 34, 28, 24};
+
+    /** Número de errores con el que se pierde la partida. */
+    static final int MAX_MISTAKES = 5;
+    /** Segundos que se suman al tiempo por cada pista. */
+    static final int HINT_PENALTY = 30;
 
     private static final int COLOR_BG = 0xFFF3F5FB;
     private static final int COLOR_PRIMARY = 0xFF3D5AFE;
     private static final int COLOR_TEXT = 0xFF1A237E;
     private static final int COLOR_SUBTLE = 0xFF5C6BC0;
     private static final int COLOR_ERROR = 0xFFD32F2F;
+    private static final int COLOR_PENALTY = 0xFFFF6D00;
+
+    private FrameLayout frame;
+    private FrameLayout menu;
+    private LinearLayout menuList;
+    private boolean menuVisible = false;
+    private final List<ValueAnimator> menuLoops = new ArrayList<>();
 
     private SudokuView board;
     private ConfettiView confetti;
@@ -80,7 +96,7 @@ public class MainActivity extends Activity implements SudokuView.Listener {
     private final Runnable tick = new Runnable() {
         @Override
         public void run() {
-            if (!gameOver && !generating) {
+            if (!gameOver && !generating && !menuVisible) {
                 elapsed++;
                 updateInfo();
             }
@@ -100,16 +116,22 @@ public class MainActivity extends Activity implements SudokuView.Listener {
         sm.vibrationOn = prefs.getBoolean("vibration", true);
         setupWindow();
         buildUi();
-        if (!restore()) {
-            newGame(0, false);
-        } else {
+        if (restore()) {
             refresh();
-            board.post(new Runnable() {
-                @Override
-                public void run() {
-                    board.animateReveal();
-                }
-            });
+        } else {
+            gameOver = true; // no hay partida en curso
+        }
+        showMenu(false);
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        if (!menuVisible) {
+            sm.play(SoundManager.BUTTON);
+            showMenu(true);
+        } else {
+            super.onBackPressed();
         }
     }
 
@@ -209,7 +231,7 @@ public class MainActivity extends Activity implements SudokuView.Listener {
 
     @SuppressWarnings("deprecation")
     private void buildUi() {
-        FrameLayout frame = new FrameLayout(this);
+        frame = new FrameLayout(this);
         frame.setBackgroundColor(COLOR_BG);
 
         final LinearLayout root = new LinearLayout(this);
@@ -228,6 +250,8 @@ public class MainActivity extends Activity implements SudokuView.Listener {
         });
         frame.addView(root, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
+
+        buildMenu();
 
         confetti = new ConfettiView(this);
         frame.addView(confetti, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
@@ -257,17 +281,17 @@ public class MainActivity extends Activity implements SudokuView.Listener {
         slp.rightMargin = dp(8);
         header.addView(btnSettings, slp);
 
-        TextView btnNew = makeButton("＋ Nuevo juego", COLOR_PRIMARY, Color.WHITE, 15);
+        TextView btnNew = makeButton("☰  Menú", COLOR_PRIMARY, Color.WHITE, 15);
         GradientDrawable ng = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
                 new int[]{0xFF3D5AFE, 0xFF7C4DFF});
         ng.setCornerRadius(dp(14));
         btnNew.setBackground(ripple(ng, dp(14)));
-        btnNew.setPadding(dp(16), dp(11), dp(16), dp(11));
+        btnNew.setPadding(dp(18), dp(11), dp(18), dp(11));
         btnNew.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 sm.play(SoundManager.BUTTON);
-                showNewGameDialog();
+                showMenu(true);
             }
         });
         header.addView(btnNew, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -389,8 +413,13 @@ public class MainActivity extends Activity implements SudokuView.Listener {
 
     private void updateInfo() {
         tvDiff.setText(generating ? "Generando…" : DIFF_NAMES[difficulty]);
-        tvMistakes.setText("Errores: " + mistakes);
+        tvMistakes.setText("Errores: " + mistakes + "/" + MAX_MISTAKES);
+        tvMistakes.setTextColor(mistakesColor());
         tvTime.setText("⏱ " + formatTime(elapsed));
+    }
+
+    private int mistakesColor() {
+        return mistakes >= MAX_MISTAKES - 2 ? COLOR_ERROR : COLOR_SUBTLE;
     }
 
     private void updateNumpad(boolean animate) {
@@ -444,9 +473,65 @@ public class MainActivity extends Activity implements SudokuView.Listener {
                 0, -10 * d, 10 * d, -7 * d, 7 * d, -3 * d, 3 * d, 0);
         shake.setDuration(450);
         shake.start();
-        ObjectAnimator color = ObjectAnimator.ofInt(tvMistakes, "textColor", COLOR_ERROR, COLOR_SUBTLE);
+        ObjectAnimator color = ObjectAnimator.ofInt(tvMistakes, "textColor", COLOR_ERROR, mistakesColor());
         color.setEvaluator(new ArgbEvaluator());
         color.setDuration(1200);
+        color.start();
+    }
+
+    /** Etiqueta flotante tipo "pastilla" que aparece bajo un elemento y se desvanece hacia arriba. */
+    private void floatLabel(View anchor, String text, int color, int gravity) {
+        final TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextColor(Color.WHITE);
+        t.setTextSize(14);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setPadding(dp(12), dp(5), dp(12), dp(5));
+        t.setBackground(WinDialog.rounded(color, dp(50)));
+        t.setElevation(dp(8));
+        frame.addView(t, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        t.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+        int[] fl = new int[2], al = new int[2];
+        frame.getLocationInWindow(fl);
+        anchor.getLocationInWindow(al);
+        float ax = al[0] - fl[0], ay = al[1] - fl[1];
+        float x;
+        if (gravity == Gravity.END) x = ax + anchor.getWidth() - t.getMeasuredWidth();
+        else if (gravity == Gravity.START) x = ax;
+        else x = ax + anchor.getWidth() / 2f - t.getMeasuredWidth() / 2f;
+        x = Math.max(dp(8), Math.min(frame.getWidth() - t.getMeasuredWidth() - dp(8), x));
+        t.setX(x);
+        t.setY(ay + anchor.getHeight() + dp(4));
+        t.setAlpha(0f);
+        t.setScaleX(0.5f);
+        t.setScaleY(0.5f);
+        t.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(300)
+                .setInterpolator(new OvershootInterpolator(3f))
+                .withEndAction(new Runnable() {
+                    @Override
+                    public void run() {
+                        t.animate().alpha(0f).translationYBy(-dp(22)).setStartDelay(1100).setDuration(450)
+                                .withEndAction(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        frame.removeView(t);
+                                    }
+                                }).start();
+                    }
+                }).start();
+    }
+
+    /** Efecto en el cronómetro al sumar la penalización de una pista. */
+    private void flashPenalty() {
+        floatLabel(tvTime, "+" + HINT_PENALTY + " s", COLOR_PENALTY, Gravity.END);
+        tvTime.setScaleX(1.3f);
+        tvTime.setScaleY(1.3f);
+        tvTime.animate().scaleX(1f).scaleY(1f).setDuration(500)
+                .setInterpolator(new OvershootInterpolator(3f)).start();
+        ObjectAnimator color = ObjectAnimator.ofInt(tvTime, "textColor", COLOR_PENALTY, COLOR_SUBTLE);
+        color.setEvaluator(new ArgbEvaluator());
+        color.setDuration(1400);
         color.start();
     }
 
@@ -500,84 +585,357 @@ public class MainActivity extends Activity implements SudokuView.Listener {
         return card;
     }
 
-    private void showNewGameDialog() {
-        LinearLayout card = dialogCard("Nuevo juego", "Elige la dificultad");
-        final Dialog dialog = cardDialog(card);
-        for (int i = 0; i < DIFF_NAMES.length; i++) {
-            final int diff = i;
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(14), dp(12), dp(14), dp(12));
-            row.setBackground(ripple(WinDialog.rounded(0xFFF3F5FB, dp(16)), dp(16)));
-            row.setClickable(true);
+    // ------------------------------------------------------------------ menú principal
 
-            TextView dot = new TextView(this);
-            dot.setText(String.valueOf(i + 1));
-            dot.setTextColor(Color.WHITE);
-            dot.setTextSize(16);
-            dot.setTypeface(Typeface.DEFAULT_BOLD);
-            dot.setGravity(Gravity.CENTER);
-            GradientDrawable circle = new GradientDrawable();
-            circle.setShape(GradientDrawable.OVAL);
-            circle.setColor(DIFF_COLORS[i]);
-            dot.setBackground(circle);
-            row.addView(dot, new LinearLayout.LayoutParams(dp(38), dp(38)));
+    @SuppressWarnings("deprecation")
+    private void buildMenu() {
+        menu = new FrameLayout(this);
+        menu.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{0xFF3D5AFE, 0xFF651FFF, 0xFF8E24AA}));
+        menu.setClickable(true); // bloquea los toques al tablero de debajo
 
-            LinearLayout texts = new LinearLayout(this);
-            texts.setOrientation(LinearLayout.VERTICAL);
-            texts.setPadding(dp(14), 0, 0, 0);
-            TextView name = new TextView(this);
-            name.setText(DIFF_NAMES[i]);
-            name.setTextSize(17);
-            name.setTextColor(COLOR_TEXT);
-            name.setTypeface(Typeface.DEFAULT_BOLD);
-            TextView desc = new TextView(this);
-            long best = prefs.getLong("best_" + i, 0);
-            desc.setText(DIFF_DESC[i] + (best > 0 ? "  ·  🏆 " + formatTime(best) : ""));
-            desc.setTextSize(13);
-            desc.setTextColor(COLOR_SUBTLE);
-            texts.addView(name);
-            texts.addView(desc);
-            row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-            TextView arrow = new TextView(this);
-            arrow.setText("›");
-            arrow.setTextSize(26);
-            arrow.setTextColor(COLOR_SUBTLE);
-            row.addView(arrow);
-
-            addPressEffect(row);
-            row.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    dialog.dismiss();
-                    newGame(diff, true);
-                }
-            });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.topMargin = dp(8);
-            card.addView(row, lp);
-            row.setAlpha(0f);
-            row.setTranslationX(dp(30));
-            row.animate().alpha(1f).translationX(0).setStartDelay(80 + i * 60L).setDuration(300).start();
+        // Círculos decorativos
+        int[][] circles = {{-60, -40, 240}, {260, 380, 300}, {-90, 620, 220}};
+        for (int[] c : circles) {
+            View v = new View(this);
+            GradientDrawable o = new GradientDrawable();
+            o.setShape(GradientDrawable.OVAL);
+            o.setColor(0x14FFFFFF);
+            v.setBackground(o);
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(c[2]), dp(c[2]));
+            lp.leftMargin = dp(c[0]);
+            lp.topMargin = dp(c[1]);
+            menu.addView(v, lp);
         }
-        TextView cancel = new TextView(this);
-        cancel.setText("Cancelar");
-        cancel.setTextSize(15);
-        cancel.setTextColor(COLOR_SUBTLE);
-        cancel.setTypeface(Typeface.DEFAULT_BOLD);
-        cancel.setGravity(Gravity.CENTER);
-        cancel.setPadding(0, dp(14), 0, dp(6));
-        cancel.setOnClickListener(new View.OnClickListener() {
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        menuList = new LinearLayout(this);
+        menuList.setOrientation(LinearLayout.VERTICAL);
+        menuList.setGravity(Gravity.CENTER_HORIZONTAL);
+        final int pad = dp(20);
+        menuList.setPadding(pad, pad, pad, pad);
+        scroll.addView(menuList, new ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        menu.addView(scroll, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        menu.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            @Override
+            public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
+                menuList.setPadding(pad + insets.getSystemWindowInsetLeft(),
+                        dp(8) + insets.getSystemWindowInsetTop(),
+                        pad + insets.getSystemWindowInsetRight(),
+                        pad + insets.getSystemWindowInsetBottom());
+                return insets;
+            }
+        });
+        menu.setVisibility(View.GONE);
+        frame.addView(menu, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    private boolean hasGameInProgress() {
+        if (gameOver) return false;
+        for (int v : board.puzzle) if (v != 0) return true;
+        return false;
+    }
+
+    private void populateMenu() {
+        for (ValueAnimator va : menuLoops) va.cancel();
+        menuLoops.clear();
+        menuList.removeAllViews();
+        Typeface black = Typeface.create("sans-serif-black", Typeface.NORMAL);
+        Typeface medium = Typeface.create("sans-serif-medium", Typeface.NORMAL);
+        List<View> animated = new ArrayList<>();
+
+        // Fila superior con ajustes
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.END);
+        TextView gear = new TextView(this);
+        gear.setText("⚙");
+        gear.setTextSize(20);
+        gear.setTextColor(Color.WHITE);
+        gear.setGravity(Gravity.CENTER);
+        GradientDrawable gbg = new GradientDrawable();
+        gbg.setShape(GradientDrawable.OVAL);
+        gbg.setColor(0x33FFFFFF);
+        gear.setBackground(ripple(gbg, dp(22)));
+        gear.setClickable(true);
+        addPressEffect(gear);
+        gear.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 sm.play(SoundManager.BUTTON);
-                dialog.dismiss();
+                showSettings();
             }
         });
-        card.addView(cancel, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        dialog.show();
+        top.addView(gear, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        menuList.addView(top, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // Logo flotante
+        final ImageView logo = new ImageView(this);
+        logo.setImageResource(R.mipmap.ic_launcher);
+        logo.setElevation(dp(10));
+        menuList.addView(logo, new LinearLayout.LayoutParams(dp(104), dp(104)));
+        ObjectAnimator floatAnim = ObjectAnimator.ofFloat(logo, "translationY", 0f, -dp(8));
+        floatAnim.setDuration(1600);
+        floatAnim.setRepeatCount(ValueAnimator.INFINITE);
+        floatAnim.setRepeatMode(ValueAnimator.REVERSE);
+        floatAnim.setInterpolator(new AccelerateDecelerateInterpolator());
+        floatAnim.start();
+        menuLoops.add(floatAnim);
+
+        TextView title = new TextView(this);
+        title.setText("SUDOKU");
+        title.setTextSize(42);
+        title.setLetterSpacing(0.2f);
+        title.setTextColor(Color.WHITE);
+        title.setTypeface(black);
+        title.setShadowLayer(dp(8), 0, dp(3), 0x40000000);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.topMargin = dp(10);
+        menuList.addView(title, tlp);
+        animated.add(title);
+
+        TextView tag = new TextView(this);
+        tag.setText("Entrena tu mente, una casilla a la vez");
+        tag.setTextSize(14);
+        tag.setTextColor(0xCCFFFFFF);
+        tag.setTypeface(medium);
+        menuList.addView(tag);
+        animated.add(tag);
+
+        // Continuar partida
+        if (hasGameInProgress()) {
+            LinearLayout cont = new LinearLayout(this);
+            cont.setOrientation(LinearLayout.HORIZONTAL);
+            cont.setGravity(Gravity.CENTER_VERTICAL);
+            cont.setPadding(dp(18), dp(14), dp(14), dp(14));
+            GradientDrawable cg = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                    new int[]{0xFFFFE082, 0xFFFFC107});
+            cg.setCornerRadius(dp(20));
+            cont.setBackground(ripple(cg, dp(20)));
+            cont.setElevation(dp(6));
+            cont.setClickable(true);
+            TextView play = new TextView(this);
+            play.setText("▶");
+            play.setTextSize(22);
+            play.setTextColor(0xFF3E2723);
+            cont.addView(play);
+            LinearLayout ct = new LinearLayout(this);
+            ct.setOrientation(LinearLayout.VERTICAL);
+            ct.setPadding(dp(14), 0, 0, 0);
+            TextView c1 = new TextView(this);
+            c1.setText("Continuar partida");
+            c1.setTextSize(18);
+            c1.setTextColor(0xFF3E2723);
+            c1.setTypeface(black);
+            TextView c2 = new TextView(this);
+            c2.setText(DIFF_NAMES[difficulty] + "  ·  ⏱ " + formatTime(elapsed)
+                    + "  ·  ❌ " + mistakes + "/" + MAX_MISTAKES);
+            c2.setTextSize(13);
+            c2.setTextColor(0xCC3E2723);
+            c2.setTypeface(medium);
+            ct.addView(c1);
+            ct.addView(c2);
+            cont.addView(ct, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            addPressEffect(cont);
+            cont.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    sm.play(SoundManager.BUTTON);
+                    hideMenu();
+                }
+            });
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            clp.topMargin = dp(24);
+            menuList.addView(cont, clp);
+            animated.add(cont);
+        }
+
+        TextView section = new TextView(this);
+        section.setText(hasGameInProgress() ? "O EMPIEZA UNO NUEVO" : "ELIGE LA DIFICULTAD");
+        section.setTextSize(12);
+        section.setLetterSpacing(0.18f);
+        section.setTextColor(0xCCFFFFFF);
+        section.setTypeface(black);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = dp(24);
+        slp.bottomMargin = dp(4);
+        menuList.addView(section, slp);
+        animated.add(section);
+
+        for (int i = 0; i < DIFF_NAMES.length; i++) {
+            View row = makeDifficultyRow(i, black, medium);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = dp(10);
+            menuList.addView(row, lp);
+            animated.add(row);
+        }
+
+        // Reglas
+        TextView rules = new TextView(this);
+        rules.setText("💡 Cada pista suma +" + HINT_PENALTY + " s a tu tiempo\n❌ Con " + MAX_MISTAKES
+                + " errores la partida termina");
+        rules.setTextSize(13);
+        rules.setLineSpacing(dp(4), 1f);
+        rules.setTextColor(Color.WHITE);
+        rules.setTypeface(medium);
+        rules.setGravity(Gravity.CENTER);
+        rules.setPadding(dp(16), dp(12), dp(16), dp(12));
+        rules.setBackground(WinDialog.rounded(0x26FFFFFF, dp(16)));
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.topMargin = dp(22);
+        menuList.addView(rules, rlp);
+        animated.add(rules);
+
+        // Entrada escalonada
+        logo.setScaleX(0.3f);
+        logo.setScaleY(0.3f);
+        logo.setAlpha(0f);
+        logo.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(600)
+                .setInterpolator(new OvershootInterpolator(2.5f)).start();
+        for (int i = 0; i < animated.size(); i++) {
+            View v = animated.get(i);
+            v.setAlpha(0f);
+            v.setTranslationY(dp(28));
+            v.animate().alpha(1f).translationY(0f).setStartDelay(120 + i * 55L).setDuration(380)
+                    .setInterpolator(new OvershootInterpolator(1.2f)).start();
+        }
+    }
+
+    private View makeDifficultyRow(final int i, Typeface black, Typeface medium) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(14), dp(13), dp(14), dp(13));
+        row.setBackground(ripple(WinDialog.rounded(Color.WHITE, dp(20)), dp(20)));
+        row.setElevation(dp(4));
+        row.setClickable(true);
+
+        TextView badge = new TextView(this);
+        badge.setText(String.valueOf(i + 1));
+        badge.setTextColor(Color.WHITE);
+        badge.setTextSize(18);
+        badge.setTypeface(black);
+        badge.setGravity(Gravity.CENTER);
+        GradientDrawable circle = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{DIFF_COLORS[i], darken(DIFF_COLORS[i])});
+        circle.setShape(GradientDrawable.OVAL);
+        badge.setBackground(circle);
+        row.addView(badge, new LinearLayout.LayoutParams(dp(44), dp(44)));
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.setPadding(dp(14), 0, dp(8), 0);
+        LinearLayout nameRow = new LinearLayout(this);
+        nameRow.setOrientation(LinearLayout.HORIZONTAL);
+        nameRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView name = new TextView(this);
+        name.setText(DIFF_NAMES[i]);
+        name.setTextSize(18);
+        name.setTextColor(COLOR_TEXT);
+        name.setTypeface(black);
+        nameRow.addView(name);
+        TextView bars = new TextView(this);
+        StringBuilder sb = new StringBuilder();
+        for (int k = 0; k < 4; k++) sb.append(k <= i ? "●" : "○");
+        bars.setText(sb.toString());
+        bars.setTextSize(10);
+        bars.setLetterSpacing(0.2f);
+        bars.setTextColor(DIFF_COLORS[i]);
+        bars.setPadding(dp(8), 0, 0, 0);
+        nameRow.addView(bars);
+        texts.addView(nameRow);
+        TextView desc = new TextView(this);
+        long best = prefs.getLong("best_" + i, 0);
+        desc.setText(DIFF_DESC[i] + (best > 0 ? "\n🏆 Récord: " + formatTime(best) : ""));
+        desc.setTextSize(13);
+        desc.setTextColor(COLOR_SUBTLE);
+        desc.setTypeface(medium);
+        texts.addView(desc);
+        row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView go = new TextView(this);
+        go.setText("JUGAR");
+        go.setTextSize(12);
+        go.setLetterSpacing(0.1f);
+        go.setTextColor(Color.WHITE);
+        go.setTypeface(black);
+        go.setPadding(dp(12), dp(7), dp(12), dp(7));
+        go.setBackground(WinDialog.rounded(DIFF_COLORS[i], dp(50)));
+        row.addView(go);
+
+        addPressEffect(row);
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                newGame(i, true);
+                hideMenu();
+            }
+        });
+        return row;
+    }
+
+    private static int darken(int color) {
+        int r = (int) (((color >> 16) & 0xFF) * 0.7f);
+        int g = (int) (((color >> 8) & 0xFF) * 0.7f);
+        int b = (int) ((color & 0xFF) * 0.7f);
+        return 0xFF000000 | (r << 16) | (g << 8) | b;
+    }
+
+    private void showMenu(boolean animate) {
+        populateMenu();
+        menuVisible = true;
+        setMenuBars(true);
+        menu.animate().cancel();
+        menu.setVisibility(View.VISIBLE);
+        if (animate) {
+            menu.setAlpha(0f);
+            menu.setScaleX(1.04f);
+            menu.setScaleY(1.04f);
+            menu.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(280).start();
+        } else {
+            menu.setAlpha(1f);
+        }
+        save();
+    }
+
+    private void hideMenu() {
+        menuVisible = false;
+        setMenuBars(false);
+        for (ValueAnimator va : menuLoops) va.cancel();
+        menuLoops.clear();
+        menu.animate().cancel();
+        menu.animate().alpha(0f).scaleX(1.04f).scaleY(1.04f).setDuration(240)
+                .withEndAction(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!menuVisible) menu.setVisibility(View.GONE);
+                    }
+                }).start();
+    }
+
+    /** Barras del sistema claras sobre el degradado del menú y oscuras sobre el juego. */
+    @SuppressWarnings("deprecation")
+    private void setMenuBars(boolean onMenu) {
+        getWindow().setStatusBarColor(onMenu ? 0xFF3D5AFE : COLOR_BG);
+        getWindow().setNavigationBarColor(onMenu ? 0xFF7B1FA2 : COLOR_BG);
+        int flags = 0;
+        if (!onMenu) {
+            if (Build.VERSION.SDK_INT >= 23) flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            if (Build.VERSION.SDK_INT >= 26) flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        }
+        getWindow().getDecorView().setSystemUiVisibility(flags);
     }
 
     private void showSettings() {
@@ -778,9 +1136,18 @@ public class MainActivity extends Activity implements SudokuView.Listener {
                 if (n != board.solution[s]) {
                     mistakes++;
                     board.animateError(s);
+                    flashMistakes();
+                    if (mistakes >= MAX_MISTAKES) {
+                        pushUndo(rec);
+                        refresh(true);
+                        loseGame(s);
+                        return;
+                    }
                     sm.play(SoundManager.ERROR);
                     sm.vibratePattern(new long[]{0, 45, 70, 60}, new int[]{0, 200, 0, 255});
-                    flashMistakes();
+                    if (mistakes == MAX_MISTAKES - 1) {
+                        floatLabel(tvMistakes, "⚠ Un error más y pierdes", COLOR_ERROR, Gravity.CENTER);
+                    }
                 } else {
                     clearPeerNotes(rec, s, n);
                     board.animatePlace(s);
@@ -849,10 +1216,12 @@ public class MainActivity extends Activity implements SudokuView.Listener {
         board.notes[s] = 0;
         clearPeerNotes(rec, s, board.solution[s]);
         hints++;
+        elapsed += HINT_PENALTY;
         pushUndo(rec);
         board.animateHint(s);
         sm.play(SoundManager.HINT);
         sm.vibrate(25, 120);
+        flashPenalty();
         if (!isWin()) celebrateGroups(s);
         refresh(true);
         checkWin();
@@ -893,7 +1262,7 @@ public class MainActivity extends Activity implements SudokuView.Listener {
                         bestFinal, newRecord, new WinDialog.Callback() {
                             @Override
                             public void onNewGame() {
-                                showNewGameDialog();
+                                showMenu(true);
                             }
 
                             @Override
@@ -905,12 +1274,101 @@ public class MainActivity extends Activity implements SudokuView.Listener {
         }, 1300);
     }
 
+    /** Fin de partida por alcanzar el máximo de errores. */
+    private void loseGame(int lastCell) {
+        gameOver = true;
+        board.selected = -1;
+        board.animateLose(lastCell);
+        save();
+
+        sm.play(SoundManager.GAMEOVER);
+        sm.vibratePattern(new long[]{0, 80, 90, 80, 90, 300}, new int[]{0, 255, 0, 200, 0, 255});
+        float d = getResources().getDisplayMetrics().density;
+        ObjectAnimator shake = ObjectAnimator.ofFloat(board, "translationX",
+                0, -16 * d, 16 * d, -12 * d, 12 * d, -6 * d, 6 * d, 0);
+        shake.setDuration(600);
+        shake.start();
+
+        int solved = 0, empty = 0;
+        for (int i = 0; i < 81; i++) {
+            if (board.puzzle[i] != 0) continue;
+            empty++;
+            if (isSolved(i)) solved++;
+        }
+        final int progress = empty == 0 ? 100 : Math.round(100f * solved / empty);
+
+        handler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (isFinishing()) return;
+                WinDialog.showGameOver(MainActivity.this, sm, DIFF_NAMES[difficulty], elapsed, progress, hints,
+                        new WinDialog.LoseCallback() {
+                            @Override
+                            public void onRetry() {
+                                retrySamePuzzle();
+                            }
+
+                            @Override
+                            public void onShowSolution() {
+                                revealSolution();
+                            }
+
+                            @Override
+                            public void onMenu() {
+                                showMenu(true);
+                            }
+                        });
+            }
+        }, 1400);
+    }
+
+    /** Vuelve a empezar el mismo sudoku desde cero. */
+    private void retrySamePuzzle() {
+        board.board = board.puzzle.clone();
+        board.notes = new int[81];
+        board.selected = -1;
+        elapsed = 0;
+        mistakes = 0;
+        hints = 0;
+        undo.clear();
+        gameOver = false;
+        notesMode = false;
+        updateNotesButton();
+        refresh();
+        board.animateReveal();
+        sm.play(SoundManager.NEWGAME);
+        sm.vibrate(20, 90);
+        save();
+    }
+
+    /** Muestra la solución completa con una onda naranja sobre las casillas que faltaban. */
+    private void revealSolution() {
+        List<Integer> missing = new ArrayList<>();
+        for (int i = 0; i < 81; i++) {
+            if (!isSolved(i)) {
+                missing.add(i);
+                board.board[i] = board.solution[i];
+                board.notes[i] = 0;
+            }
+        }
+        int[] cells = new int[missing.size()];
+        for (int i = 0; i < cells.length; i++) {
+            cells[i] = missing.get(i);
+            board.animatePlace(cells[i]);
+        }
+        board.animateGlow(40, cells, SudokuView.GLOW_REVEAL);
+        sm.play(SoundManager.HINT);
+        refresh(true);
+        save();
+    }
+
     private void shareResult(boolean newRecord) {
         int stars = WinDialog.stars(mistakes, hints);
         String starText = new String(new char[stars]).replace("\0", "⭐");
         String text = "🧩 ¡He completado un Sudoku " + DIFF_NAMES[difficulty].toLowerCase(Locale.ROOT)
                 + " en " + formatTime(elapsed) + "! " + starText
-                + "\nErrores: " + mistakes + " · Pistas: " + hints
+                + "\nErrores: " + mistakes + "/" + MAX_MISTAKES + " · Pistas: " + hints
+                + (hints > 0 ? " (+" + hints * HINT_PENALTY + " s)" : "")
                 + (newRecord ? "\n🏆 ¡Nuevo récord personal!" : "")
                 + "\n¿Puedes superarlo?";
         Intent send = new Intent(Intent.ACTION_SEND);

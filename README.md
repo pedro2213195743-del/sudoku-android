@@ -10,11 +10,18 @@ Abre el enlace desde el móvil, instala el archivo y acepta "Permitir instalar a
 
 ## Funciones
 
-- 4 dificultades: Fácil, Medio, Difícil y Experto (cada sudoku tiene solución única)
+- **Menú principal** para elegir dificultad: Fácil, Intermedio, Difícil y Experto
+  (cada sudoku tiene solución única), con tu récord en cada nivel y botón "Continuar partida"
 - Resaltado de fila, columna, bloque y números iguales; errores en rojo
 - Deshacer, Borrar, Notas (candidatos) y Pistas
 - Contador de números restantes, cronómetro, errores y mejor tiempo por dificultad
 - Guardado automático de la partida
+
+### Reglas (v3.0)
+
+- 💡 **Cada pista suma +30 s** al tiempo, y ese tiempo es el que cuenta para el récord
+- ❌ **Con 5 errores la partida termina**: aparece la tarjeta "Juego terminado" con opciones para
+  reintentar el mismo sudoku, ver la solución o volver al menú. Al llegar a 4 errores se muestra un aviso
 
 ### Novedades v2.0 — audio y efectos
 
