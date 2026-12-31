@@ -4,7 +4,7 @@ Juego de Sudoku para Android escrito en Java puro, sin librerías externas.
 
 ## 📲 Descargar
 
-**[Descargar Sudoku.apk](https://github.com/pedro2213195743-del/sudoku-android/releases/latest/download/Sudoku.apk)**
+**[Descargar Sudoku.apk](https://github.com/pedro2213195743-del/sudoku-android/raw/main/apk/Sudoku.apk)**
 
 Abre el enlace desde el móvil, instala el archivo y acepta "Permitir instalar apps de origen desconocido" si Android lo pide. Requiere Android 5.0 o superior.
 
