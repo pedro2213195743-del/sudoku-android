@@ -16,6 +16,21 @@ Abre el enlace desde el móvil, instala el archivo y acepta "Permitir instalar a
 - Contador de números restantes, cronómetro, errores y mejor tiempo por dificultad
 - Guardado automático de la partida
 
+### Novedades v2.0 — audio y efectos
+
+- 🎵 **Música ambiental** original en bucle continuo, con fundido de entrada
+- 🔊 **11 efectos de sonido** sintetizados (cada número suena con su propia nota de escala pentatónica)
+- 📳 **Vibración háptica** distinta para aciertos, errores, líneas completadas y victoria
+- ✨ **Animaciones**: aparición escalonada del tablero, "pop" al colocar, temblor rojo al fallar,
+  onda de luz al completar fila/columna/bloque, anillo dorado en las pistas y onda de victoria
+- 🎉 **Confeti** con física al ganar
+- 🏆 **Tarjeta de victoria nueva**: degradado, trofeo animado, 1-3 estrellas, insignia de récord y
+  estadísticas con contador
+- ↗ **Compartir** el resultado como imagen (tablero resuelto + estadísticas)
+- ⚙ **Ajustes** para activar/desactivar sonido, música y vibración
+
+Todo el audio se genera por síntesis con `make_sounds.py` (sin muestras de terceros).
+
 ## Compilar
 
 Necesita JDK y el Android SDK (build-tools 35, platform android-35):

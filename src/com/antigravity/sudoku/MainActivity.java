@@ -1,14 +1,20 @@
 package com.antigravity.sudoku;
 
+import android.animation.ArgbEvaluator;
+import android.animation.ObjectAnimator;
 import android.app.Activity;
-import android.app.AlertDialog;
-import android.content.DialogInterface;
+import android.app.Dialog;
+import android.content.ClipData;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -17,13 +23,20 @@ import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.style.RelativeSizeSpan;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.view.WindowInsets;
+import android.view.animation.OvershootInterpolator;
+import android.widget.CompoundButton;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.Switch;
 import android.widget.TextView;
+import android.widget.Toast;
 
+import java.io.File;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
@@ -32,17 +45,24 @@ import java.util.Random;
 
 public class MainActivity extends Activity implements SudokuView.Listener {
 
-    private static final String[] DIFF_NAMES = {"Fácil", "Medio", "Difícil", "Experto"};
+    static final String[] DIFF_NAMES = {"Fácil", "Medio", "Difícil", "Experto"};
+    private static final String[] DIFF_DESC = {"Ideal para empezar", "Un reto equilibrado",
+            "Para jugadores con experiencia", "Solo para maestros"};
+    private static final int[] DIFF_COLORS = {0xFF00C853, 0xFF2979FF, 0xFFFF9100, 0xFFD50000};
     private static final int[] DIFF_CLUES = {42, 34, 28, 24};
 
     private static final int COLOR_BG = 0xFFF3F5FB;
     private static final int COLOR_PRIMARY = 0xFF3D5AFE;
     private static final int COLOR_TEXT = 0xFF1A237E;
     private static final int COLOR_SUBTLE = 0xFF5C6BC0;
+    private static final int COLOR_ERROR = 0xFFD32F2F;
 
     private SudokuView board;
+    private ConfettiView confetti;
+    private SoundManager sm;
     private TextView tvDiff, tvMistakes, tvTime, btnNotes;
     private final TextView[] numButtons = new TextView[10];
+    private final boolean[] numComplete = new boolean[10];
 
     private int difficulty = 0;
     private long elapsed = 0;
@@ -74,12 +94,22 @@ public class MainActivity extends Activity implements SudokuView.Listener {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences("sudoku", MODE_PRIVATE);
+        sm = new SoundManager(this);
+        sm.soundOn = prefs.getBoolean("sound", true);
+        sm.musicOn = prefs.getBoolean("music", true);
+        sm.vibrationOn = prefs.getBoolean("vibration", true);
         setupWindow();
         buildUi();
         if (!restore()) {
-            newGame(0);
+            newGame(0, false);
         } else {
             refresh();
+            board.post(new Runnable() {
+                @Override
+                public void run() {
+                    board.animateReveal();
+                }
+            });
         }
     }
 
@@ -88,13 +118,21 @@ public class MainActivity extends Activity implements SudokuView.Listener {
         super.onResume();
         handler.removeCallbacks(tick);
         handler.postDelayed(tick, 1000);
+        sm.startMusic();
     }
 
     @Override
     protected void onPause() {
         super.onPause();
         handler.removeCallbacks(tick);
+        sm.pauseMusic();
         save();
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        sm.release();
     }
 
     @SuppressWarnings("deprecation")
@@ -107,21 +145,45 @@ public class MainActivity extends Activity implements SudokuView.Listener {
         getWindow().getDecorView().setSystemUiVisibility(flags);
     }
 
-    // ------------------------------------------------------------------ interfaz
+    // ------------------------------------------------------------------ utilidades de UI
 
     private int dp(float v) {
         return Math.round(v * getResources().getDisplayMetrics().density);
     }
 
-    private void setButtonBg(View b, int bg) {
-        GradientDrawable shape = new GradientDrawable();
-        shape.setColor(bg);
-        shape.setCornerRadius(dp(12));
+    static Drawable ripple(Drawable content, float radius) {
         GradientDrawable mask = new GradientDrawable();
         mask.setColor(Color.WHITE);
-        mask.setCornerRadius(dp(12));
-        b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33000000), shape, mask));
-        if (Build.VERSION.SDK_INT >= 21) b.setElevation(bg == Color.WHITE ? dp(1) : dp(2));
+        mask.setCornerRadius(radius);
+        return new RippleDrawable(ColorStateList.valueOf(0x33000000), content, mask);
+    }
+
+    /** Efecto de pulsación: el botón se encoge al tocarlo y rebota al soltarlo. */
+    static void addPressEffect(View v) {
+        v.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View view, MotionEvent e) {
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        view.animate().scaleX(0.92f).scaleY(0.92f).setDuration(90)
+                                .setInterpolator(null).start();
+                        break;
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        view.animate().scaleX(1f).scaleY(1f).setDuration(260)
+                                .setInterpolator(new OvershootInterpolator(3f)).start();
+                        break;
+                    default:
+                        break;
+                }
+                return false;
+            }
+        });
+    }
+
+    private void setButtonBg(View b, int bg) {
+        b.setBackground(ripple(WinDialog.rounded(bg, dp(14)), dp(14)));
+        b.setElevation(bg == Color.WHITE ? dp(1.5f) : dp(3));
     }
 
     private TextView makeButton(CharSequence text, int bg, int fg, float sp) {
@@ -135,6 +197,7 @@ public class MainActivity extends Activity implements SudokuView.Listener {
         b.setFocusable(true);
         b.setPadding(dp(2), dp(10), dp(2), dp(10));
         setButtonBg(b, bg);
+        addPressEffect(b);
         return b;
     }
 
@@ -146,9 +209,11 @@ public class MainActivity extends Activity implements SudokuView.Listener {
 
     @SuppressWarnings("deprecation")
     private void buildUi() {
+        FrameLayout frame = new FrameLayout(this);
+        frame.setBackgroundColor(COLOR_BG);
+
         final LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(COLOR_BG);
         final int pad = dp(12);
         root.setPadding(pad, pad, pad, pad);
         root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
@@ -161,6 +226,12 @@ public class MainActivity extends Activity implements SudokuView.Listener {
                 return insets;
             }
         });
+        frame.addView(root, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+
+        confetti = new ConfettiView(this);
+        frame.addView(confetti, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
 
         // Cabecera
         LinearLayout header = new LinearLayout(this);
@@ -169,14 +240,33 @@ public class MainActivity extends Activity implements SudokuView.Listener {
         TextView title = new TextView(this);
         title.setText("Sudoku");
         title.setTextSize(30);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTypeface(Typeface.create("sans-serif-black", Typeface.NORMAL));
         title.setTextColor(COLOR_TEXT);
         header.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView btnSettings = makeButton("⚙", Color.WHITE, COLOR_PRIMARY, 20);
+        btnSettings.setPadding(0, 0, 0, 0);
+        btnSettings.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                sm.play(SoundManager.BUTTON);
+                showSettings();
+            }
+        });
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(dp(44), dp(44));
+        slp.rightMargin = dp(8);
+        header.addView(btnSettings, slp);
+
         TextView btnNew = makeButton("＋ Nuevo juego", COLOR_PRIMARY, Color.WHITE, 15);
-        btnNew.setPadding(dp(16), dp(10), dp(16), dp(10));
+        GradientDrawable ng = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{0xFF3D5AFE, 0xFF7C4DFF});
+        ng.setCornerRadius(dp(14));
+        btnNew.setBackground(ripple(ng, dp(14)));
+        btnNew.setPadding(dp(16), dp(11), dp(16), dp(11));
         btnNew.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                sm.play(SoundManager.BUTTON);
                 showNewGameDialog();
             }
         });
@@ -229,6 +319,8 @@ public class MainActivity extends Activity implements SudokuView.Listener {
             @Override
             public void onClick(View v) {
                 notesMode = !notesMode;
+                sm.play(SoundManager.NOTE);
+                sm.vibrate(10, 60);
                 updateNotesButton();
             }
         });
@@ -264,7 +356,7 @@ public class MainActivity extends Activity implements SudokuView.Listener {
         padLp.topMargin = dp(4);
         root.addView(pad1, padLp);
 
-        setContentView(root);
+        setContentView(frame);
         updateNotesButton();
     }
 
@@ -301,7 +393,7 @@ public class MainActivity extends Activity implements SudokuView.Listener {
         tvTime.setText("⏱ " + formatTime(elapsed));
     }
 
-    private void updateNumpad() {
+    private void updateNumpad(boolean animate) {
         int[] counts = new int[10];
         for (int i = 0; i < 81; i++) {
             int v = board.board[i];
@@ -310,54 +402,273 @@ public class MainActivity extends Activity implements SudokuView.Listener {
         for (int n = 1; n <= 9; n++) {
             int left = 9 - counts[n];
             TextView b = numButtons[n];
-            if (left <= 0) {
+            boolean complete = left <= 0;
+            if (complete) {
                 b.setText(twoLine(String.valueOf(n), "✓"));
-                b.setAlpha(0.35f);
+                if (animate && !numComplete[n]) {
+                    b.setScaleX(1.35f);
+                    b.setScaleY(1.35f);
+                    b.animate().scaleX(1f).scaleY(1f).alpha(0.35f).setDuration(500)
+                            .setInterpolator(new OvershootInterpolator(3f)).start();
+                } else {
+                    b.setAlpha(0.35f);
+                }
             } else {
                 b.setText(twoLine(String.valueOf(n), String.valueOf(left)));
                 b.setAlpha(1f);
             }
+            numComplete[n] = complete;
         }
     }
 
     private void refresh() {
+        refresh(false);
+    }
+
+    private void refresh(boolean animate) {
         board.invalidate();
-        updateNumpad();
+        updateNumpad(animate);
         updateInfo();
     }
 
-    private static String formatTime(long s) {
+    static String formatTime(long s) {
         if (s >= 3600) {
             return String.format(Locale.US, "%d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60);
         }
         return String.format(Locale.US, "%02d:%02d", s / 60, s % 60);
     }
 
+    private void flashMistakes() {
+        float d = getResources().getDisplayMetrics().density;
+        ObjectAnimator shake = ObjectAnimator.ofFloat(tvMistakes, "translationX",
+                0, -10 * d, 10 * d, -7 * d, 7 * d, -3 * d, 3 * d, 0);
+        shake.setDuration(450);
+        shake.start();
+        ObjectAnimator color = ObjectAnimator.ofInt(tvMistakes, "textColor", COLOR_ERROR, COLOR_SUBTLE);
+        color.setEvaluator(new ArgbEvaluator());
+        color.setDuration(1200);
+        color.start();
+    }
+
+    // ------------------------------------------------------------------ diálogos con estilo
+
+    /** Crea un diálogo con tarjeta redondeada y animación de entrada. */
+    private Dialog cardDialog(LinearLayout card) {
+        final Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        FrameLayout wrapper = new FrameLayout(this);
+        wrapper.setPadding(dp(22), dp(24), dp(22), dp(24));
+        card.setBackground(WinDialog.rounded(Color.WHITE, dp(28)));
+        card.setClipToOutline(true);
+        card.setElevation(dp(14));
+        wrapper.addView(card, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        dialog.setContentView(wrapper);
+        Window w = dialog.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            w.setDimAmount(0.5f);
+        }
+        card.setAlpha(0f);
+        card.setScaleX(0.85f);
+        card.setScaleY(0.85f);
+        card.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(320)
+                .setInterpolator(new OvershootInterpolator(1.5f)).start();
+        return dialog;
+    }
+
+    private LinearLayout dialogCard(String titleText, String subtitle) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(20), dp(22), dp(20), dp(18));
+        TextView title = new TextView(this);
+        title.setText(titleText);
+        title.setTextSize(22);
+        title.setTextColor(COLOR_TEXT);
+        title.setTypeface(Typeface.create("sans-serif-black", Typeface.NORMAL));
+        card.addView(title);
+        if (subtitle != null) {
+            TextView sub = new TextView(this);
+            sub.setText(subtitle);
+            sub.setTextSize(14);
+            sub.setTextColor(COLOR_SUBTLE);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.bottomMargin = dp(12);
+            card.addView(sub, lp);
+        }
+        return card;
+    }
+
+    private void showNewGameDialog() {
+        LinearLayout card = dialogCard("Nuevo juego", "Elige la dificultad");
+        final Dialog dialog = cardDialog(card);
+        for (int i = 0; i < DIFF_NAMES.length; i++) {
+            final int diff = i;
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(14), dp(12), dp(14), dp(12));
+            row.setBackground(ripple(WinDialog.rounded(0xFFF3F5FB, dp(16)), dp(16)));
+            row.setClickable(true);
+
+            TextView dot = new TextView(this);
+            dot.setText(String.valueOf(i + 1));
+            dot.setTextColor(Color.WHITE);
+            dot.setTextSize(16);
+            dot.setTypeface(Typeface.DEFAULT_BOLD);
+            dot.setGravity(Gravity.CENTER);
+            GradientDrawable circle = new GradientDrawable();
+            circle.setShape(GradientDrawable.OVAL);
+            circle.setColor(DIFF_COLORS[i]);
+            dot.setBackground(circle);
+            row.addView(dot, new LinearLayout.LayoutParams(dp(38), dp(38)));
+
+            LinearLayout texts = new LinearLayout(this);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            texts.setPadding(dp(14), 0, 0, 0);
+            TextView name = new TextView(this);
+            name.setText(DIFF_NAMES[i]);
+            name.setTextSize(17);
+            name.setTextColor(COLOR_TEXT);
+            name.setTypeface(Typeface.DEFAULT_BOLD);
+            TextView desc = new TextView(this);
+            long best = prefs.getLong("best_" + i, 0);
+            desc.setText(DIFF_DESC[i] + (best > 0 ? "  ·  🏆 " + formatTime(best) : ""));
+            desc.setTextSize(13);
+            desc.setTextColor(COLOR_SUBTLE);
+            texts.addView(name);
+            texts.addView(desc);
+            row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView arrow = new TextView(this);
+            arrow.setText("›");
+            arrow.setTextSize(26);
+            arrow.setTextColor(COLOR_SUBTLE);
+            row.addView(arrow);
+
+            addPressEffect(row);
+            row.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    dialog.dismiss();
+                    newGame(diff, true);
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = dp(8);
+            card.addView(row, lp);
+            row.setAlpha(0f);
+            row.setTranslationX(dp(30));
+            row.animate().alpha(1f).translationX(0).setStartDelay(80 + i * 60L).setDuration(300).start();
+        }
+        TextView cancel = new TextView(this);
+        cancel.setText("Cancelar");
+        cancel.setTextSize(15);
+        cancel.setTextColor(COLOR_SUBTLE);
+        cancel.setTypeface(Typeface.DEFAULT_BOLD);
+        cancel.setGravity(Gravity.CENTER);
+        cancel.setPadding(0, dp(14), 0, dp(6));
+        cancel.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                sm.play(SoundManager.BUTTON);
+                dialog.dismiss();
+            }
+        });
+        card.addView(cancel, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        dialog.show();
+    }
+
+    private void showSettings() {
+        LinearLayout card = dialogCard("Ajustes", null);
+        final Dialog dialog = cardDialog(card);
+        addSwitch(card, "🔊", "Efectos de sonido", sm.soundOn, new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton b, boolean on) {
+                sm.soundOn = on;
+                prefs.edit().putBoolean("sound", on).apply();
+                sm.play(SoundManager.BUTTON);
+            }
+        });
+        addSwitch(card, "🎵", "Música de fondo", sm.musicOn, new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton b, boolean on) {
+                sm.musicOn = on;
+                prefs.edit().putBoolean("music", on).apply();
+                if (on) sm.startMusic();
+                else sm.stopMusic();
+                sm.play(SoundManager.BUTTON);
+            }
+        });
+        addSwitch(card, "📳", "Vibración", sm.vibrationOn, new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton b, boolean on) {
+                sm.vibrationOn = on;
+                prefs.edit().putBoolean("vibration", on).apply();
+                sm.vibrate(30, 160);
+                sm.play(SoundManager.BUTTON);
+            }
+        });
+        TextView close = makeButton("Listo", COLOR_PRIMARY, Color.WHITE, 16);
+        close.setPadding(0, dp(13), 0, dp(13));
+        close.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                sm.play(SoundManager.BUTTON);
+                dialog.dismiss();
+            }
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(16);
+        card.addView(close, lp);
+        dialog.show();
+    }
+
+    private void addSwitch(LinearLayout parent, String icon, String label, boolean checked,
+                           CompoundButton.OnCheckedChangeListener l) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(14), dp(8), dp(10), dp(8));
+        row.setBackground(WinDialog.rounded(0xFFF3F5FB, dp(16)));
+        TextView ic = new TextView(this);
+        ic.setText(icon);
+        ic.setTextSize(20);
+        row.addView(ic);
+        TextView tv = new TextView(this);
+        tv.setText(label);
+        tv.setTextSize(16);
+        tv.setTextColor(COLOR_TEXT);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setPadding(dp(12), 0, 0, 0);
+        row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Switch sw = new Switch(this);
+        sw.setChecked(checked);
+        sw.setOnCheckedChangeListener(l);
+        row.addView(sw);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(10);
+        parent.addView(row, lp);
+    }
+
     // ------------------------------------------------------------------ lógica de juego
 
     @Override
     public void onCellSelected(int index) {
-        // El tablero ya se redibuja solo; no hace falta nada más.
+        sm.play(SoundManager.TAP);
+        sm.vibrate(6, 40);
     }
 
-    private void showNewGameDialog() {
-        new AlertDialog.Builder(this)
-                .setTitle("Nuevo juego — elige dificultad")
-                .setItems(DIFF_NAMES, new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        newGame(which);
-                    }
-                })
-                .setNegativeButton("Cancelar", null)
-                .show();
-    }
-
-    private void newGame(final int diff) {
+    private void newGame(final int diff, final boolean withSound) {
         if (generating) return;
         generating = true;
         difficulty = diff;
         updateInfo();
+        if (withSound) {
+            sm.play(SoundManager.NEWGAME);
+            sm.vibrate(20, 90);
+        }
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -379,6 +690,7 @@ public class MainActivity extends Activity implements SudokuView.Listener {
                         notesMode = false;
                         updateNotesButton();
                         refresh();
+                        board.animateReveal();
                         save();
                     }
                 });
@@ -418,30 +730,72 @@ public class MainActivity extends Activity implements SudokuView.Listener {
         }
     }
 
+    private boolean isSolved(int idx) {
+        return board.board[idx] != 0 && board.board[idx] == board.solution[idx];
+    }
+
+    /** Comprueba si la fila, columna o bloque de la celda han quedado completos y lanza el efecto. */
+    private boolean celebrateGroups(int s) {
+        int r = s / 9, c = s % 9, br = (r / 3) * 3, bc = (c / 3) * 3;
+        int[] row = new int[9], col = new int[9], box = new int[9];
+        boolean rowOk = true, colOk = true, boxOk = true;
+        for (int i = 0; i < 9; i++) {
+            row[i] = r * 9 + i;
+            col[i] = i * 9 + c;
+            box[i] = (br + i / 3) * 9 + bc + i % 3;
+            rowOk &= isSolved(row[i]);
+            colOk &= isSolved(col[i]);
+            boxOk &= isSolved(box[i]);
+        }
+        if (rowOk) board.animateGlow(s, row, SudokuView.GLOW_LINE);
+        if (colOk) board.animateGlow(s, col, SudokuView.GLOW_LINE);
+        if (boxOk) board.animateGlow(s, box, SudokuView.GLOW_LINE);
+        return rowOk || colOk || boxOk;
+    }
+
     private void inputNumber(int n) {
         int s = board.selected;
-        if (gameOver || generating || s < 0 || isLocked(s)) return;
+        if (gameOver || generating) return;
+        if (s < 0 || isLocked(s)) {
+            sm.play(SoundManager.TAP, 0.7f);
+            return;
+        }
         List<Integer> rec = new ArrayList<>();
         if (notesMode) {
             if (board.board[s] != 0) return;
             record(rec, s);
             board.notes[s] ^= (1 << n);
+            sm.play(SoundManager.NOTE);
+            sm.vibrate(8, 50);
         } else {
             record(rec, s);
             if (board.board[s] == n) {
                 board.board[s] = 0;
+                sm.play(SoundManager.ERASE);
             } else {
                 board.board[s] = n;
                 board.notes[s] = 0;
                 if (n != board.solution[s]) {
                     mistakes++;
+                    board.animateError(s);
+                    sm.play(SoundManager.ERROR);
+                    sm.vibratePattern(new long[]{0, 45, 70, 60}, new int[]{0, 200, 0, 255});
+                    flashMistakes();
                 } else {
                     clearPeerNotes(rec, s, n);
+                    board.animatePlace(s);
+                    if (!isWin() && celebrateGroups(s)) {
+                        sm.play(SoundManager.COMPLETE);
+                        sm.vibratePattern(new long[]{0, 25, 60, 25, 60, 40}, new int[]{0, 120, 0, 160, 0, 220});
+                    } else {
+                        sm.playNumber(n);
+                        sm.vibrate(12, 80);
+                    }
                 }
             }
         }
         pushUndo(rec);
-        refresh();
+        refresh(true);
         checkWin();
     }
 
@@ -454,17 +808,26 @@ public class MainActivity extends Activity implements SudokuView.Listener {
         board.board[s] = 0;
         board.notes[s] = 0;
         pushUndo(rec);
+        sm.play(SoundManager.ERASE);
+        sm.vibrate(10, 60);
         refresh();
     }
 
     private void undoMove() {
-        if (gameOver || generating || undo.isEmpty()) return;
+        if (gameOver || generating) return;
+        if (undo.isEmpty()) {
+            sm.play(SoundManager.TAP, 0.7f);
+            return;
+        }
         int[] a = undo.pop();
         for (int i = a.length - 3; i >= 0; i -= 3) {
             board.board[a[i]] = a[i + 1];
             board.notes[a[i]] = a[i + 2];
         }
         board.selected = a[0];
+        if (board.board[a[0]] != 0) board.animatePlace(a[0]);
+        sm.play(SoundManager.UNDO);
+        sm.vibrate(10, 60);
         refresh();
     }
 
@@ -487,44 +850,87 @@ public class MainActivity extends Activity implements SudokuView.Listener {
         clearPeerNotes(rec, s, board.solution[s]);
         hints++;
         pushUndo(rec);
-        refresh();
+        board.animateHint(s);
+        sm.play(SoundManager.HINT);
+        sm.vibrate(25, 120);
+        if (!isWin()) celebrateGroups(s);
+        refresh(true);
         checkWin();
     }
 
-    private void checkWin() {
+    private boolean isWin() {
         for (int i = 0; i < 81; i++) {
-            if (board.board[i] != board.solution[i]) return;
+            if (board.board[i] != board.solution[i]) return false;
         }
+        return true;
+    }
+
+    private void checkWin() {
+        if (!isWin()) return;
         gameOver = true;
         board.selected = -1;
-        board.invalidate();
+        board.animateWin();
 
         String key = "best_" + difficulty;
         long best = prefs.getLong(key, 0);
-        boolean record = best == 0 || elapsed < best;
-        if (record) {
+        final boolean newRecord = best == 0 || elapsed < best;
+        if (newRecord) {
             best = elapsed;
             prefs.edit().putLong(key, best).apply();
         }
         save();
 
-        String msg = "Has completado un sudoku " + DIFF_NAMES[difficulty].toLowerCase(Locale.ROOT)
-                + " en " + formatTime(elapsed) + ".\n\n"
-                + "Errores: " + mistakes + "\n"
-                + "Pistas usadas: " + hints + "\n"
-                + (record ? "🏆 ¡Nuevo récord!" : "Mejor tiempo: " + formatTime(best));
+        sm.play(SoundManager.WIN);
+        sm.vibratePattern(new long[]{0, 40, 80, 40, 80, 120}, new int[]{0, 150, 0, 200, 0, 255});
+        confetti.burst();
 
-        new AlertDialog.Builder(this)
-                .setTitle("🎉 ¡Felicidades!")
-                .setMessage(msg)
-                .setPositiveButton("Nuevo juego", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        showNewGameDialog();
-                    }
-                })
-                .setNegativeButton("Cerrar", null)
-                .show();
+        final long bestFinal = best;
+        handler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (isFinishing()) return;
+                WinDialog.show(MainActivity.this, sm, DIFF_NAMES[difficulty], elapsed, mistakes, hints,
+                        bestFinal, newRecord, new WinDialog.Callback() {
+                            @Override
+                            public void onNewGame() {
+                                showNewGameDialog();
+                            }
+
+                            @Override
+                            public void onShare() {
+                                shareResult(newRecord);
+                            }
+                        });
+            }
+        }, 1300);
+    }
+
+    private void shareResult(boolean newRecord) {
+        int stars = WinDialog.stars(mistakes, hints);
+        String starText = new String(new char[stars]).replace("\0", "⭐");
+        String text = "🧩 ¡He completado un Sudoku " + DIFF_NAMES[difficulty].toLowerCase(Locale.ROOT)
+                + " en " + formatTime(elapsed) + "! " + starText
+                + "\nErrores: " + mistakes + " · Pistas: " + hints
+                + (newRecord ? "\n🏆 ¡Nuevo récord personal!" : "")
+                + "\n¿Puedes superarlo?";
+        Intent send = new Intent(Intent.ACTION_SEND);
+        send.putExtra(Intent.EXTRA_TEXT, text);
+        try {
+            File img = ShareCard.render(this, board.puzzle, board.solution, DIFF_NAMES[difficulty],
+                    formatTime(elapsed), mistakes, hints, stars, newRecord);
+            Uri uri = ShareProvider.uriFor(img.getName());
+            send.setType("image/png");
+            send.putExtra(Intent.EXTRA_STREAM, uri);
+            send.setClipData(ClipData.newRawUri("", uri));
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (Exception e) {
+            send.setType("text/plain");
+        }
+        try {
+            startActivity(Intent.createChooser(send, "Compartir resultado"));
+        } catch (Exception e) {
+            Toast.makeText(this, "No hay apps para compartir", Toast.LENGTH_SHORT).show();
+        }
     }
 
     // ------------------------------------------------------------------ persistencia
